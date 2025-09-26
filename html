@@ -1,0 +1,341 @@
+<!--
+Groww-like Indian Stocks Dashboard
+Single-file HTML/CSS/JS app you can host on GitHub Pages.
+Features implemented:
+- Password-gated entry (client-side) — replace YOUR_PASSWORD below.
+- Shows 9 stocks (symbols are changeable in STOCKS array); you can also change the *display names* from the UI and they are saved to localStorage.
+- Uses Finnhub free API to fetch quote data (replace YOUR_FINNHUB_API_KEY).
+- Embeds (or links to) your existing demat account site (placeholder DEMAT_URL).
+- Background color chooser (saved to localStorage).
+- Mobile-friendly, Groww-like card layout with price, change %, day high/low, previous close and last update time.
+
+IMPORTANT NOTES:
+- This is a static, client-side site intended for GitHub Pages. Client-side API keys are visible to anyone who views your site source. For production/proper security use a small server or serverless function to keep the API key secret.
+- Official real-time exchange feeds (NSE/BSE) usually require paid access for low-latency, official data. This demo uses a public API (Finnhub) that offers a free tier but is subject to limits and may not provide exchange-level official Level-1/Level-2 feeds.
+
+Replace the placeholders (YOUR_FINNHUB_API_KEY, YOUR_PASSWORD, DEMAT_URL) before publishing.
+
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>School Stocks Dashboard — Groww-like</title>
+  <style>
+    /* Minimal Groww-like styling */
+    :root{ --bg:#0f1724; --card:#0b1220; --muted:#94a3b8; --accent:#10b981; }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:#e6eef8}
+    header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.03)}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:42px;height:42px;border-radius:9px;background:linear-gradient(135deg,#7c3aed,#06b6d4);display:flex;align-items:center;justify-content:center;font-weight:700}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:10px;align-items:center}
+    button,select,input{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 10px;border-radius:8px;color:inherit}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;padding:18px}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+    .card .top{display:flex;justify-content:space-between;align-items:center}
+    .sym{font-weight:700}
+    .price{font-size:20px;margin-top:10px}
+    .change{font-weight:700;padding:4px 8px;border-radius:999px;font-size:13px}
+    .green{background:rgba(16,185,129,0.12);color:var(--accent)}
+    .red{background:rgba(239,68,68,0.12);color:#fb7185}
+    .small{color:var(--muted);font-size:13px}
+    footer{padding:12px 20px;color:var(--muted);font-size:13px}
+    .edit-label{font-size:12px;padding:6px}
+    .topbar-actions{display:flex;gap:8px}
+    .password-overlay{position:fixed;inset:0;background:linear-gradient(180deg,rgba(2,6,23,0.88),rgba(2,6,23,0.98));display:flex;align-items:center;justify-content:center;z-index:999}
+    .pwbox{background:#071226;padding:24px;border-radius:12px;width:380px;max-width:92%;box-shadow:0 12px 40px rgba(0,0,0,0.6)}
+    .pwbox h2{margin:0 0 10px}
+    .row{display:flex;gap:8px;align-items:center}
+    .muted{color:var(--muted)}
+    .demat-frame{width:100%;height:380px;border:0;border-radius:10px}
+    @media (max-width:600px){.price{font-size:18px}}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <div class="brand">
+        <div class="logo">S</div>
+        <div>
+          <h1>School Stocks Dashboard</h1>
+          <div class="small">Groww-like demo — only for students & teachers</div>
+        </div>
+      </div>
+      <div class="controls topbar-actions">
+        <label class="small muted">Background</label>
+        <input id="bgColor" type="color" title="Change background color">
+        <button id="saveConfig">Save config</button>
+        <button id="editModeBtn">Edit names</button>
+        <button id="openDemat">Open Demat</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="grid" id="cards"></section>
+
+      <section style="padding:18px">
+        <h3 style="margin:0 0 10px">Demat / Account site</h3>
+        <div class="small muted">You can embed your existing demat account website here. If embedding is blocked, it will open in a new tab.</div>
+        <iframe id="dematFrame" class="demat-frame" src="about:blank"></iframe>
+      </section>
+    </main>
+
+    <footer>
+      Built for school use. Data source: Finnhub (replace the API key). See README in repository for full instructions.
+    </footer>
+  </div>
+
+  <!-- Password overlay -->
+  <div id="pwOverlay" class="password-overlay" style="display:none">
+    <div class="pwbox">
+      <h2>Enter access password</h2>
+      <div class="muted">Only your students & teachers should know this password.</div>
+      <div style="height:12px"></div>
+      <div class="row"><input id="passwordInput" placeholder="Password" style="flex:1"></div>
+      <div style="height:12px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="pwCancel">Cancel</button>
+        <button id="pwSubmit">Unlock</button>
+      </div>
+      <div id="pwMessage" class="small" style="margin-top:10px;color:#fda4af"></div>
+    </div>
+  </div>
+
+  <script>
+    /*******************************
+     * CONFIG (edit these values)  *
+     *******************************/
+    // Put your Finnhub API Key here. IMPORTANT: Client-side keys are visible to users.
+    const FINNHUB_KEY = 'd3aksk1r01qrtc0ckpa0d3aksk1r01qrtc0ckpag';
+
+    // Password to open the site. Replace with your chosen password.
+    const ACCESS_PASSWORD = 'vse2k25@svv';
+
+    // Demat site to embed or open
+    const DEMAT_URL = 'https://example.com/your-demat-site';
+
+    // 9 example Indian symbols (NSE). Replace as you wish. Keep the .NS suffix for NSE on many APIs.
+    const STOCKS = [
+      {symbol: 'TCS.NS', label: 'Tata Consultancy'},
+      {symbol: 'INFY.NS', label: 'Infosys'},
+      {symbol: 'RELIANCE.NS', label: 'Reliance Industries'},
+      {symbol: 'HDFC.NS', label: 'HDFC Bank'},
+      {symbol: 'ICICIBANK.NS', label: 'ICICI Bank'},
+      {symbol: 'HINDUNILVR.NS', label: 'Hindustan Unilever'},
+      {symbol: 'LT.NS', label: 'Larsen & Toubro'},
+      {symbol: 'MARUTI.NS', label: 'Maruti Suzuki'},
+      {symbol: 'AXISBANK.NS', label: 'Axis Bank'}
+    ];
+
+    // How often to refresh (ms)
+    const REFRESH_MS = 30000;
+
+    /*******************************
+     * End config
+     *******************************/
+
+    // Utilities
+    function $(sel){return document.querySelector(sel)}
+
+    // Save/load labels & background from localStorage
+    function loadConfig(){
+      try{
+        const labels = JSON.parse(localStorage.getItem('school_labels')||'null');
+        if(labels){
+          for(const s of STOCKS) if(labels[s.symbol]) s.label = labels[s.symbol];
+        }
+        const bg = localStorage.getItem('school_bg');
+        if(bg) document.body.style.background = bg;
+        const bgPicker = $('#bgColor');
+        if(bgPicker){ bgPicker.value = rgbToHex(getComputedStyle(document.body).backgroundColor || '#0f1724'); }
+      }catch(e){console.warn(e)}
+    }
+
+    function saveLabels(){
+      const store = {};
+      for(const s of STOCKS) store[s.symbol] = s.label;
+      localStorage.setItem('school_labels', JSON.stringify(store));
+    }
+    function saveBg(color){ localStorage.setItem('school_bg', color); }
+
+    // Convert rgb to hex (simple)
+    function rgbToHex(rgb){
+      if(!rgb) return '#0f1724';
+      const m = rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if(!m) return '#0f1724';
+      const r=parseInt(m[1]),g=parseInt(m[2]),b=parseInt(m[3]);
+      return '#'+[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('');
+    }
+
+    // Password gating (client-side)
+    function showPasswordOverlay(){
+      $('#pwOverlay').style.display='flex';
+      $('#passwordInput').value='';
+      $('#pwMessage').textContent='';
+      setTimeout(()=>$('#passwordInput').focus(),120);
+    }
+    function hidePasswordOverlay(){ $('#pwOverlay').style.display='none'; }
+
+    // Build cards
+    function buildCards(){
+      const container = $('#cards'); container.innerHTML='';
+      for(const s of STOCKS){
+        const card = document.createElement('div'); card.className='card';
+        card.dataset.symbol = s.symbol;
+        card.innerHTML = `
+          <div class="top"><div><div class="sym">${escapeHtml(s.label)}</div><div class="small muted">${s.symbol}</div></div>
+            <div><button class="edit-label small" data-symbol="${s.symbol}">Edit</button></div>
+          </div>
+          <div class="price" id="price-${s.symbol}">--</div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <div id="chg-${s.symbol}" class="change small">--</div>
+            <div class="small muted" id="time-${s.symbol}">--</div>
+          </div>
+          <div style="height:10px"></div>
+          <div class="small muted">High: <span id="high-${s.symbol}">-</span> &nbsp; Low: <span id="low-${s.symbol}">-</span> &nbsp; Prev Close: <span id="pc-${s.symbol}">-</span></div>
+        `;
+        container.appendChild(card);
+      }
+
+      // attach edit listeners
+      document.querySelectorAll('.edit-label').forEach(btn=>{
+        btn.addEventListener('click', (e)=>{
+          const sym = btn.dataset.symbol; const current = STOCKS.find(x=>x.symbol===sym).label;
+          const newLabel = prompt('Change display name for '+sym, current);
+          if(newLabel!==null){
+            STOCKS.find(x=>x.symbol===sym).label = newLabel.trim()||current; saveLabels(); buildCards(); fetchAll();
+          }
+        });
+      });
+    }
+
+    function escapeHtml(str){ return (str+'').replace(/[&<>"']/g, function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[ch];}); }
+
+    // Fetch data from Finnhub for a symbol
+    async function fetchQuote(symbol){
+      // Finnhub quote endpoint
+      const url = `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(symbol)}&token=${FINNHUB_KEY}`;
+      try{
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('HTTP '+res.status);
+        const data = await res.json();
+        // data: {c:current, h:high, l:low, o:open, pc:prev_close, t:timestamp}
+        return data;
+      }catch(e){
+        console.warn('fetch error',symbol,e); return null;
+      }
+    }
+
+    // Update UI for one symbol
+    function updateUI(symbol, data){
+      if(!data){
+        $(`#price-${symbol}`).textContent='—'; $(`#chg-${symbol}`).textContent='—'; return;
+      }
+      const price = data.c; const pc = data.pc || data.o || 0; const change = (price - pc); const pct = pc? (change/pc*100):0;
+      $(`#price-${symbol}`).textContent = (price? price.toFixed(2):'—');
+      const chEl = $(`#chg-${symbol}`);
+      chEl.textContent = (change? (change>0?'+':'')+change.toFixed(2):'0.00') + ' (' + pct.toFixed(2)+'%)';
+      chEl.className = 'change small ' + (change>=0? 'green':'red');
+      $(`#high-${symbol}`).textContent = data.h? data.h.toFixed(2):'-';
+      $(`#low-${symbol}`).textContent = data.l? data.l.toFixed(2):'-';
+      $(`#pc-${symbol}`).textContent = data.pc? data.pc.toFixed(2):'-';
+      $(`#time-${symbol}`).textContent = data.t? new Date(data.t*1000).toLocaleTimeString():'';
+    }
+
+    // fetch all
+    async function fetchAll(){
+      for(const s of STOCKS){
+        const data = await fetchQuote(s.symbol);
+        updateUI(s.symbol, data);
+      }
+    }
+
+    // Buttons & interactions
+    document.addEventListener('DOMContentLoaded', ()=>{
+      // Show password overlay on load
+      showPasswordOverlay();
+
+      loadConfig();
+      buildCards();
+
+      // background picker
+      $('#bgColor').addEventListener('input',(e)=>{
+        document.body.style.background = e.target.value;
+      });
+
+      $('#saveConfig').addEventListener('click', ()=>{
+        saveLabels(); saveBg(getComputedStyle(document.body).backgroundColor||'#0f1724');
+        alert('Saved!');
+      });
+
+      $('#openDemat').addEventListener('click', ()=>{
+        // try to embed
+        const frame = $('#dematFrame'); frame.src = DEMAT_URL;
+        // open in new tab as fallback
+        window.open(DEMAT_URL,'_blank');
+      });
+
+      $('#pwSubmit').addEventListener('click', ()=>{
+        const val = $('#passwordInput').value;
+        if(val===ACCESS_PASSWORD){
+          hidePasswordOverlay();
+          // start fetching
+          fetchAll();
+          setInterval(fetchAll, REFRESH_MS);
+        }else{
+          $('#pwMessage').textContent='Wrong password. Please contact your teacher.';
+        }
+      });
+
+      $('#pwCancel').addEventListener('click', ()=>{
+        // keep overlay but allow closing to about:blank
+        // You might redirect away if cancel
+        $('#pwMessage').textContent='Access cancelled.';
+      });
+
+      $('#editModeBtn').addEventListener('click', ()=>{
+        // toggle prompt for editing labels — also editable via each card's Edit button
+        alert('To change display names click the Edit button on any card. Changes are saved locally.');
+      });
+
+      // If user saved a background color in localStorage apply
+      const savedBg = localStorage.getItem('school_bg'); if(savedBg) document.body.style.background = savedBg;
+
+    });
+
+  </script>
+</body>
+</html>
+
+
+<!--
+README / Step-by-step (short)
+
+1) Create a new GitHub repository (public or private). For GitHub Pages: you can publish from the main branch.
+   - Quickstart: https://docs.github.com/en/pages/quickstart. (See repository Settings → Pages to enable.)
+
+2) Create a file named index.html in the repository and paste the entire contents of this single-file app.
+
+3) Replace these three placeholders in the file before committing:
+   - FINNHUB_KEY = 'YOUR_FINNHUB_API_KEY'  => get a free API key at https://finnhub.io/register. (Finnhub has a free plan but rate limits apply.)
+   - ACCESS_PASSWORD = 'YOUR_PASSWORD'    => change to the password you want students/teachers to use.
+   - DEMAT_URL = 'https://example.com/your-demat-site' => replace with the URL of your demat account site (or keep empty).
+
+4) Customize the STOCKS array if you want different symbols. Symbols used above include common NSE symbols like 'TCS.NS', 'INFY.NS'.
+   - Note: Some public APIs include exchange suffixes. If a symbol returns empty, try searching the API docs for your exchange symbol format.
+
+5) Commit & push. Enable GitHub Pages for the repo (Settings → Pages). Your site will be served at https://<username>.github.io/<repo> typically within a minute.
+
+Security & production notes:
+- This demo uses client-side password gating. It's only obscurity — anyone who views source can see the password and API key. For a secure site:
+  a) Host a tiny serverless function (GitHub Actions, Netlify Functions, Vercel Serverless, or any small backend) that stores the API key and proxies requests.
+  b) Use server-side authentication for users (school SSO) and sessions.
+
+CORS / API issues:
+- If the API you choose blocks browser requests (CORS), you will need a server/proxy to fetch data.
+
+-->
